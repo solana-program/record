@@ -7,6 +7,7 @@ use {
     solana_msg::msg,
     solana_program_error::{ProgramError, ProgramResult},
     solana_program_pack::IsInitialized,
+    solana_sdk_ids::system_program,
 };
 
 fn check_authority(authority_info: &AccountInfo, expected_authority: &Address) -> ProgramResult {
@@ -112,25 +113,32 @@ pub fn process_instruction(
             let data_info = next_account_info(account_info_iter)?;
             let authority_info = next_account_info(account_info_iter)?;
             let destination_info = next_account_info(account_info_iter)?;
-            let raw_data = &mut data_info.data.borrow_mut();
-            if raw_data.len() < RecordData::WRITABLE_START_INDEX {
-                return Err(ProgramError::InvalidAccountData);
+            {
+                let raw_data = &mut data_info.data.borrow_mut();
+                if raw_data.len() < RecordData::WRITABLE_START_INDEX {
+                    return Err(ProgramError::InvalidAccountData);
+                }
+                let account_data = bytemuck::try_from_bytes_mut::<RecordData>(
+                    &mut raw_data[..RecordData::WRITABLE_START_INDEX],
+                )
+                .map_err(|_| ProgramError::InvalidArgument)?;
+                if !account_data.is_initialized() {
+                    msg!("Record not initialized");
+                    return Err(ProgramError::UninitializedAccount);
+                }
+                check_authority(authority_info, &account_data.authority)?;
             }
-            let account_data = bytemuck::try_from_bytes_mut::<RecordData>(
-                &mut raw_data[..RecordData::WRITABLE_START_INDEX],
-            )
-            .map_err(|_| ProgramError::InvalidArgument)?;
-            if !account_data.is_initialized() {
-                msg!("Record not initialized");
-                return Err(ProgramError::UninitializedAccount);
-            }
-            check_authority(authority_info, &account_data.authority)?;
             let destination_starting_lamports = destination_info.lamports();
             let data_lamports = data_info.lamports();
             **data_info.lamports.borrow_mut() = 0;
             **destination_info.lamports.borrow_mut() = destination_starting_lamports
                 .checked_add(data_lamports)
                 .ok_or(RecordError::Overflow)?;
+            // The runtime only reaps a zero-lamport account at the end of the
+            // transaction, so empty the account and hand it back to the system
+            // program to stop a closed record being used again before then.
+            data_info.resize(0)?;
+            data_info.assign(&system_program::ID);
             Ok(())
         }
 
