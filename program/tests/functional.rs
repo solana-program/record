@@ -767,3 +767,51 @@ fn reallocate_fail_data_length_overflow() {
         ],
     );
 }
+
+#[test]
+fn close_account_cannot_be_revived() {
+    let mollusk = Mollusk::new(&id(), "spl_record");
+    let payer = Address::new_unique();
+    let authority = Address::new_unique();
+    let recipient = Address::new_unique();
+    let account = Address::new_unique();
+    let data = &[111u8; 8];
+    let account_length = std::mem::size_of::<RecordData>()
+        .checked_add(data.len())
+        .unwrap();
+    let rent = Rent::default().minimum_balance(account_length);
+    let mut ixs = initialize_instructions(&payer, &authority, &account, data).to_vec();
+    ixs.push(instruction::close_account(&account, &authority, &recipient));
+    // The runtime only reaps a zero-lamport account at the end of the
+    // transaction, so fund it again before then.
+    ixs.push(system_instruction::transfer(&payer, &account, rent));
+    // The record is closed, so the old authority must not be able to write.
+    ixs.push(instruction::write(&account, &authority, 0, &[222u8; 8]));
+    let checks = [
+        [Check::success()],
+        [Check::success()],
+        [Check::success()],
+        [Check::success()],
+        [Check::success()],
+        [Check::err(ProgramError::InvalidAccountData)],
+    ];
+    mollusk.process_and_validate_instruction_chain(
+        ixs.iter()
+            .zip(checks.iter().map(|c| c.as_ref()))
+            .collect::<Vec<_>>()
+            .as_slice(),
+        &[
+            (
+                payer,
+                Account {
+                    lamports: 1_000_000_000,
+                    ..Default::default()
+                },
+            ),
+            (authority, Account::default()),
+            (recipient, Account::default()),
+            (account, Account::default()),
+            mollusk_svm::program::keyed_account_for_system_program(),
+        ],
+    );
+}
