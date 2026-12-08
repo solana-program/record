@@ -791,7 +791,10 @@ fn close_account_cannot_be_revived() {
         [Check::success()],
         [Check::success()],
         [Check::success()],
-        [Check::success()],
+        // Assert the post-close state directly: zero lamports, empty data and system
+        // program ownership. A `Write` failing on its length check would pass without
+        // the account having been handed back.
+        [Check::account(&account).closed().build()],
         [Check::success()],
         [Check::err(ProgramError::InvalidAccountData)],
     ];
