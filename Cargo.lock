@@ -2847,6 +2847,7 @@ dependencies = [
  "solana-program-error",
  "solana-program-pack",
  "solana-rent",
+ "solana-sdk-ids",
  "solana-security-txt",
  "solana-system-interface",
  "thiserror 2.0.21",
